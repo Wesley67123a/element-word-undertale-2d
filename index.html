@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ELEMENTTALE — 2D Undertale 元素單字冒險</title>
+  <link rel="icon" type="image/png" href="./assets/undertale/sprites/heart_red_1.png" />
+  <style>
+    @font-face {
+      font-family: 'DeterminationMono';
+      src: url('./assets/undertale/fonts/DeterminationMono.woff2') format('woff2');
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'DeterminationSans';
+      src: url('./assets/undertale/fonts/DeterminationSans.woff2') format('woff2');
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'MonsterFriend';
+      src: url('./assets/undertale/fonts/MonsterFriend.woff2') format('woff2');
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Cubic11';
+      src: url('./assets/undertale/fonts/Cubic11.woff2') format('woff2');
+      font-display: swap;
+    }
+  </style>
+  <link rel="stylesheet" href="./src/styles/main.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- TOP HUD -->
+    <header class="hud-top">
+      <div class="hud-left">
+        <button id="btn-level-select" class="ut-btn ut-btn-sm" title="切換關卡">
+          <img src="./assets/undertale/sprites/btn_save_0.png" class="px-icon" alt="" />
+          <span id="hud-level-title">1. RUINS</span>
+        </button>
+
+        <div class="ut-pill" id="hud-attempts" title="剩餘提交次數">
+          <span id="hearts-row" class="hearts-row">
+            <img src="./assets/undertale/sprites/heart_red_1.png" class="px-heart" alt="HP" />
+            <img src="./assets/undertale/sprites/heart_red_1.png" class="px-heart" alt="HP" />
+            <img src="./assets/undertale/sprites/heart_red_1.png" class="px-heart" alt="HP" />
+          </span>
+          <span id="attempts-text">3/3</span>
+        </div>
+
+        <div class="ut-pill" id="hud-keys" title="已獲得鑰匙">
+          <img src="./assets/undertale/sprites/starburst.png" class="px-icon" alt="" />
+          <span id="keys-text">0/3</span>
+        </div>
+      </div>
+
+      <!-- PASSWORD SLOTS & SUBMIT -->
+      <div class="hud-center">
+        <div id="word-slots" class="word-slots"></div>
+        <button id="btn-submit" class="ut-btn ut-btn-primary" disabled>SUBMIT</button>
+      </div>
+
+      <!-- ACTION CONTROLS -->
+      <div class="hud-right">
+        <button id="btn-char" class="ut-btn ut-btn-sm" title="切換角色">FRISK</button>
+        <button id="btn-bgm" class="ut-btn ut-btn-sm" title="切換音樂">BGM: Ruins</button>
+        <button id="btn-mute" class="ut-btn ut-btn-sm" title="靜音/開啟聲音">SFX ON</button>
+        <button id="btn-hint" class="ut-btn ut-btn-sm" title="提示 (H)">HINT</button>
+        <button id="btn-undo" class="ut-btn ut-btn-sm" title="撤銷 (Z)">UNDO</button>
+        <button id="btn-reset" class="ut-btn ut-btn-sm" title="重來 (R)">RESET</button>
+      </div>
+    </header>
+
+    <!-- TOAST BANNER -->
+    <div id="toast" class="ut-toast hidden"></div>
+
+    <!-- VIRTUAL JOYSTICK (TOUCH) -->
+    <div id="joystick-zone" class="joystick-zone">
+      <div id="joystick-base" class="joystick-base">
+        <div id="joystick-knob" class="joystick-knob">
+          <img src="./assets/undertale/sprites/heart_red_1.png" class="px-heart" alt="" />
+        </div>
+      </div>
+    </div>
+
+    <!-- BOTTOM UNDERTALE DIALOGUE BOX -->
+    <section class="ut-dialogue-wrap">
+      <div class="ut-dialogue-box">
+        <div class="ut-portrait-box">
+          <img id="npc-portrait" src="./assets/undertale/sprites/face_toriel_talk_0.png" alt="NPC" />
+        </div>
+        <div class="ut-dialogue-content">
+          <div id="dialogue-speaker" class="ut-speaker">* TORIEL</div>
+          <div id="dialogue-text" class="ut-dialogue-text">* 歡迎來到元素地下世界！收集至少 2 個元素拼出任意英文單字並按 SUBMIT！</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- START OVERLAY -->
+    <div id="modal-start" class="ut-modal">
+      <div class="ut-modal-card">
+        <div class="ut-title-badge">UNDERTALE x CHEMISTRY 2D</div>
+        <h1 class="ut-main-title">ELEMENTTALE</h1>
+        <p class="ut-subtitle">收集元素卡自由拼出英文單字，解鎖 SAVE 傳送門！</p>
+
+        <div class="ut-char-picker">
+          <button class="ut-char-opt active" data-char="frisk">
+            <img src="./assets/undertale/sprites/frisk_down_0.png" alt="Frisk" />
+            <span>FRISK</span>
+          </button>
+          <button class="ut-char-opt" data-char="sans">
+            <img src="./assets/undertale/sprites/sans_ow_down_0.png" alt="Sans" />
+            <span>SANS</span>
+          </button>
+          <button class="ut-char-opt" data-char="papyrus">
+            <img src="./assets/undertale/sprites/papyrus_ow_down_0.png" alt="Papyrus" />
+            <span>PAPYRUS</span>
+          </button>
+        </div>
+
+        <ul class="ut-rules">
+          <li>* 方向鍵 / WASD / 左下搖桿移動，或直接點擊元素卡收集</li>
+          <li>* 拼出任意 >= 2 個元素的英文單字，按 SUBMIT 驗證</li>
+          <li>* 每關 3 次機會，成功過關即可領取小獎品或繼續挑戰！</li>
+        </ul>
+
+        <button id="btn-start" class="ut-btn ut-btn-gold">
+          <img src="./assets/undertale/sprites/heart_red_1.png" class="px-heart" alt="" />
+          <span>START ADVENTURE</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- LEVEL SELECT MODAL -->
+    <div id="modal-levels" class="ut-modal hidden">
+      <div class="ut-modal-card">
+        <h2>* SELECT STAGE</h2>
+        <div id="level-list" class="ut-level-list"></div>
+        <button id="btn-close-levels" class="ut-btn">CLOSE</button>
+      </div>
+    </div>
+
+    <!-- FAIL MODAL -->
+    <div id="modal-fail" class="ut-modal hidden">
+      <div class="ut-modal-card">
+        <img src="./assets/undertale/sprites/heart_break.png" class="ut-big-sprite" alt="Broken Soul" />
+        <h2>* STAY DETERMINED!</h2>
+        <p>本關 3 次提交機會已用完，再試一次或切換其他關卡吧！</p>
+        <div class="ut-modal-actions">
+          <button id="btn-retry-stage" class="ut-btn ut-btn-gold">RETRY STAGE</button>
+          <button id="btn-fail-levels" class="ut-btn">SWITCH STAGE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- STAGE CLEAR / PRIZE MODAL -->
+    <div id="modal-clear" class="ut-modal hidden">
+      <div class="ut-modal-card">
+        <img src="./assets/undertale/sprites/starburst.png" class="ut-big-sprite" alt="Save Star" />
+        <h2 id="clear-title">* STAGE CLEARED!</h2>
+        <p id="clear-word-summary" class="ut-word-highlight"></p>
+        <div id="clear-elements-used" class="ut-used-chips"></div>
+        <p class="ut-prize-note">* 你已獲得本關鑰匙與學習徽章！可向老師領取小獎品，或繼續挑戰下一關。</p>
+        <div class="ut-modal-actions">
+          <button id="btn-next-stage" class="ut-btn ut-btn-gold">NEXT STAGE</button>
+          <button id="btn-finish-queue" class="ut-btn">FINISH &amp; NEXT PLAYER</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
