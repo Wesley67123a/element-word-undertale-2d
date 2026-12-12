@@ -25,6 +25,8 @@ body {
   background: var(--ut-black);
   color: var(--ut-white);
   font-family: var(--ut-font-mono);
+  font-smooth: never;
+  -webkit-font-smoothing: none;
 }
 
 #app {
@@ -248,8 +250,8 @@ body {
 }
 
 .ut-dialogue-text {
-  font-size: 14px;
-  line-height: 1.4;
+  font-size: 16px;
+  line-height: 1.45;
   color: var(--ut-white);
 }
 

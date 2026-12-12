@@ -1,4 +1,4 @@
-// 2D Undertale Overworld Renderer & Interaction Engine
+// 2D Undertale Overworld Renderer & Interaction Engine (with Offscreen Room Cache for 60fps+)
 import { getElementInfo } from '../game/elements.js';
 
 export const WORLD_W = 1200;
@@ -10,8 +10,9 @@ const PLAYER_SPAWN = { x: 600, y: 790 };
 const SPRITE_BASE = './assets/undertale/sprites/';
 const TEXTURE_BASE = './assets/undertale/textures/';
 
-function loadImage(src) {
+function loadImage(src, onLoad) {
   const img = new Image();
+  if (onLoad) img.onload = onLoad;
   img.src = src;
   return img;
 }
@@ -73,7 +74,7 @@ const THEME_PALETTES = {
 export class World2D {
   constructor(canvas, callbacks = {}) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
+    this.ctx = canvas.getContext('2d', { alpha: false });
     this.onCollectCard = callbacks.onCollectCard || (() => {});
     this.onEnterGate = callbacks.onEnterGate || (() => {});
     this.onNpcInteract = callbacks.onNpcInteract || (() => {});
@@ -90,8 +91,6 @@ export class World2D {
     this.player = {
       x: PLAYER_SPAWN.x,
       y: PLAYER_SPAWN.y,
-      vx: 0,
-      vy: 0,
       dir: 'up',
       walkTimer: 0,
       frame: 0,
@@ -107,9 +106,14 @@ export class World2D {
     this.time = 0;
     this.gateCooldown = 0;
 
+    // Offscreen room cache for lag-free rendering
+    this.roomCache = document.createElement('canvas');
+    this.roomCache.width = WORLD_W;
+    this.roomCache.height = WORLD_H;
+    this.roomCacheDirty = true;
+
     this.spriteCache = new Map();
     this.textureCache = new Map();
-    this.patternCache = new Map();
     this.preloadSprites();
     this.preloadTextures();
     this.initAmbientParticles();
@@ -123,23 +127,15 @@ export class World2D {
     return this.spriteCache.get(filename);
   }
 
-  getTexturePattern(key) {
-    if (this.patternCache.has(key)) return this.patternCache.get(key);
-    const img = this.textureCache.get(key);
-    if (img && img.complete && img.naturalWidth > 0) {
-      const pat = this.ctx.createPattern(img, 'repeat');
-      if (pat) {
-        this.patternCache.set(key, pat);
-        return pat;
-      }
-    }
-    return null;
-  }
-
   preloadTextures() {
     ['ruins_floor', 'ruins_wall', 'snowdin_floor', 'snowdin_wall', 'waterfall_floor', 'waterfall_wall'].forEach(
       (name) => {
-        this.textureCache.set(name, loadImage(`${TEXTURE_BASE}${name}.png`));
+        this.textureCache.set(
+          name,
+          loadImage(`${TEXTURE_BASE}${name}.png`, () => {
+            this.roomCacheDirty = true;
+          })
+        );
       }
     );
   }
@@ -155,24 +151,30 @@ export class World2D {
       'toriel_ow_down_1.png',
       'flowey_ow_0.png',
       'flowey_ow_1.png',
+      'froggit_0.png',
+      'froggit_1.png',
+      'napstablook_0.png',
+      'napstablook_1.png',
+      'sleepdog_0.png',
+      'sleepdog_1.png',
+      'temmie_0.png',
+      'temmie_1.png',
+      'savepoint_0.png',
+      'savepoint_1.png',
+      'spider_donut.png',
       'heart_red_1.png',
       'btn_save_0.png',
       'btn_save_1.png',
       'starburst.png',
-      'sparkle_0.png',
-      'sparkle_1.png',
-      'sparkle_2.png',
-      'sparkle_3.png',
-      'sparkle_4.png',
     ].forEach((f) => this.getSprite(f));
   }
 
   initAmbientParticles() {
-    this.ambientParticles = Array.from({ length: 34 }, () => ({
+    this.ambientParticles = Array.from({ length: 22 }, () => ({
       x: Math.random() * WORLD_W,
       y: Math.random() * WORLD_H,
-      speed: 14 + Math.random() * 24,
-      size: 3 + Math.random() * 4,
+      speed: 14 + Math.random() * 20,
+      size: 3 + Math.random() * 3,
       phase: Math.random() * Math.PI * 2,
     }));
   }
@@ -200,7 +202,7 @@ export class World2D {
       const pt = this.screenToWorld(e.clientX, e.clientY);
       const hit = this.findCardAt(pt.x, pt.y);
       if (hit) {
-        this.spawnBurst(hit.x, hit.y, '#ffe66d', 12);
+        this.spawnBurst(hit.x, hit.y, '#ffe66d', 10);
         this.onCollectCard(hit.uid);
         return;
       }
@@ -239,6 +241,7 @@ export class World2D {
     this.player.y = PLAYER_SPAWN.y;
     this.player.dir = 'up';
     this.gateCooldown = 0;
+    this.roomCacheDirty = true;
   }
 
   syncCards(cards, gateUnlocked, hintSymbol = null) {
@@ -249,7 +252,7 @@ export class World2D {
 
   pickNearestCard() {
     if (this.nearestCard && !this.nearestCard.collected) {
-      this.spawnBurst(this.nearestCard.x, this.nearestCard.y, '#ffe66d', 14);
+      this.spawnBurst(this.nearestCard.x, this.nearestCard.y, '#ffe66d', 12);
       this.onCollectCard(this.nearestCard.uid);
       return true;
     }
@@ -265,17 +268,17 @@ export class World2D {
     };
   }
 
-  spawnBurst(x, y, color, count = 12) {
+  spawnBurst(x, y, color, count = 10) {
     for (let i = 0; i < count; i++) {
       const angle = (Math.PI * 2 * i) / count + Math.random() * 0.4;
-      const speed = 50 + Math.random() * 110;
+      const speed = 50 + Math.random() * 100;
       this.particles.push({
         x,
         y,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed,
-        life: 0.45 + Math.random() * 0.3,
-        maxLife: 0.75,
+        life: 0.4 + Math.random() * 0.25,
+        maxLife: 0.65,
         color,
         size: 4 + Math.random() * 4,
       });
@@ -283,12 +286,15 @@ export class World2D {
   }
 
   resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // Cap DPR at 1.5 for crisp pixel art & smooth 60fps on high-DPI mobile screens
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
-    if (this.canvas.width !== Math.floor(w * dpr) || this.canvas.height !== Math.floor(h * dpr)) {
-      this.canvas.width = Math.floor(w * dpr);
-      this.canvas.height = Math.floor(h * dpr);
+    const targetW = Math.floor(w * dpr);
+    const targetH = Math.floor(h * dpr);
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
     }
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.ctx.imageSmoothingEnabled = false;
@@ -332,7 +338,7 @@ export class World2D {
   findCardAt(wx, wy) {
     for (const c of this.cards) {
       if (c.collected) continue;
-      if (Math.abs(wx - c.x) <= 42 && Math.abs(wy - c.y) <= 46) {
+      if (Math.abs(wx - c.x) <= 44 && Math.abs(wy - c.y) <= 50) {
         return c;
       }
     }
@@ -362,7 +368,7 @@ export class World2D {
     if (len > 0.08) {
       const nx = dx / Math.max(1, len);
       const ny = dy / Math.max(1, len);
-      const speed = 275;
+      const speed = 285;
       this.player.x = Math.max(92, Math.min(WORLD_W - 92, this.player.x + nx * speed * dt));
       this.player.y = Math.max(125, Math.min(WORLD_H - 72, this.player.y + ny * speed * dt));
 
@@ -382,9 +388,8 @@ export class World2D {
       this.player.walkTimer = 0;
     }
 
-    // Find nearest uncollected card within touch/pick range (require pressing Z or clicking to pick)
     let closest = null;
-    let closestDist = 82;
+    let closestDist = 84;
     for (const c of this.cards) {
       if (c.collected) continue;
       const d = Math.hypot(this.player.x - c.x, this.player.y - c.y);
@@ -418,14 +423,147 @@ export class World2D {
 
     for (const ap of this.ambientParticles) {
       ap.y += ap.speed * dt * (this.theme === 'snowdin' ? 1 : -0.4);
-      ap.x += Math.sin(this.time * 1.5 + ap.phase) * 12 * dt;
+      ap.x += Math.sin(this.time * 1.5 + ap.phase) * 10 * dt;
       if (ap.y > WORLD_H) ap.y = 0;
       if (ap.y < 0) ap.y = WORLD_H;
     }
   }
 
+  buildRoomCache() {
+    const ctx = this.roomCache.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    const pal = THEME_PALETTES[this.theme] || THEME_PALETTES.ruins;
+
+    ctx.fillStyle = pal.bg;
+    ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+
+    // Textured floor
+    const floorImg = this.textureCache.get(`${this.theme}_floor`);
+    if (floorImg && floorImg.complete && floorImg.naturalWidth > 0) {
+      ctx.fillStyle = ctx.createPattern(floorImg, 'repeat');
+      ctx.fillRect(56, 136, WORLD_W - 112, WORLD_H - 176);
+    } else {
+      ctx.fillStyle = pal.floorA;
+      ctx.fillRect(56, 136, WORLD_W - 112, WORLD_H - 176);
+    }
+
+    // Center Undertale ceremonial carpet / path leading to Gate
+    ctx.fillStyle = pal.path;
+    ctx.fillRect(WORLD_W / 2 - 74, 136, 148, WORLD_H - 190);
+    ctx.strokeStyle = pal.trim;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(WORLD_W / 2 - 74, 136, 148, WORLD_H - 190);
+    ctx.strokeStyle = pal.accent;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(WORLD_W / 2 - 64, 144, 128, WORLD_H - 206);
+
+    // Cross-hallway wings
+    ctx.fillStyle = 'rgba(0,0,0,0.14)';
+    ctx.fillRect(100, 460, WORLD_W - 200, 96);
+    ctx.strokeStyle = pal.trim;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(100, 460, WORLD_W - 200, 96);
+
+    // Textured walls
+    const wallImg = this.textureCache.get(`${this.theme}_wall`);
+    const wallPat =
+      wallImg && wallImg.complete && wallImg.naturalWidth > 0 ? ctx.createPattern(wallImg, 'repeat') : null;
+    ctx.fillStyle = wallPat || pal.wallTop;
+    ctx.fillRect(36, 20, WORLD_W - 72, 120);
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fillRect(36, 108, WORLD_W - 72, 32);
+
+    ctx.fillStyle = wallPat || pal.wallFace;
+    ctx.fillRect(32, 20, 32, WORLD_H - 48);
+    ctx.fillRect(WORLD_W - 64, 20, 32, WORLD_H - 48);
+    ctx.fillRect(32, WORLD_H - 44, WORLD_W - 64, 28);
+
+    // Static Room Props
+    if (this.theme === 'ruins') {
+      // Ruins arched windows on top wall
+      [210, 360, 840, 990].forEach((wx) => {
+        ctx.fillStyle = '#14081c';
+        ctx.fillRect(wx - 22, 42, 44, 52);
+        ctx.strokeStyle = '#9d62b5';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(wx - 22, 42, 44, 52);
+      });
+
+      // Stone pillars
+      [[295, 220], [905, 220], [295, 510], [905, 510]].forEach(([px, py]) => {
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.fillRect(px - 22, py + 24, 44, 12);
+        ctx.fillStyle = '#5b2e70';
+        ctx.fillRect(px - 20, py - 42, 40, 70);
+        ctx.strokeStyle = '#9d62b5';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(px - 20, py - 42, 40, 70);
+      });
+
+      // Buttercup flower patches & puzzle switches
+      [[135, 220], [165, 238], [1045, 225], [1070, 245]].forEach(([fx, fy]) => {
+        ctx.fillStyle = '#2d6a4f';
+        ctx.fillRect(fx - 8, fy, 16, 10);
+        ctx.fillStyle = '#ffe66d';
+        ctx.fillRect(fx - 5, fy - 5, 10, 7);
+      });
+      [[520, 300], [680, 300]].forEach(([sx, sy]) => {
+        ctx.fillStyle = '#2c1638';
+        ctx.fillRect(sx - 14, sy - 14, 28, 28);
+        ctx.strokeStyle = '#f7d547';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(sx - 14, sy - 14, 28, 28);
+      });
+    } else if (this.theme === 'snowdin') {
+      // Snowy pine trees
+      [[115, 210], [1085, 210], [115, 720], [1085, 720], [300, 225], [900, 225]].forEach(([tx, ty]) => {
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.fillRect(tx - 24, ty + 28, 48, 10);
+        ctx.fillStyle = '#5c3a21';
+        ctx.fillRect(tx - 6, ty + 14, 12, 18);
+        ctx.fillStyle = '#1b4332';
+        ctx.fillRect(tx - 26, ty - 4, 52, 22);
+        ctx.fillRect(tx - 18, ty - 22, 36, 20);
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillRect(tx - 18, ty - 24, 36, 7);
+        ctx.fillRect(tx - 26, ty - 6, 52, 6);
+      });
+      // Lantern posts & frozen pond
+      [[515, 240], [685, 240], [515, 670], [685, 670]].forEach(([lx, ly]) => {
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(lx - 4, ly - 32, 8, 44);
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(lx - 8, ly - 44, 16, 14);
+      });
+      ctx.fillStyle = '#93c5fd';
+      ctx.fillRect(250, 480, 120, 56);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(250, 480, 120, 56);
+    } else if (this.theme === 'waterfall') {
+      // Underground water stream & wooden bridges
+      ctx.fillStyle = '#0e4f6e';
+      ctx.fillRect(72, 476, WORLD_W - 144, 64);
+      ctx.fillStyle = 'rgba(57, 229, 255, 0.25)';
+      ctx.fillRect(72, 486, WORLD_W - 144, 12);
+      [280, 600, 920].forEach((bx) => {
+        ctx.fillStyle = '#6b4226';
+        ctx.fillRect(bx - 48, 466, 96, 84);
+        ctx.strokeStyle = '#3b2110';
+        ctx.lineWidth = 3;
+        for (let py = 472; py < 546; py += 14) {
+          ctx.strokeRect(bx - 46, py, 92, 12);
+        }
+      });
+    }
+
+    this.roomCacheDirty = false;
+  }
+
   render() {
     this.resize();
+    if (this.roomCacheDirty) this.buildRoomCache();
+
     const viewW = this.canvas.clientWidth || window.innerWidth;
     const viewH = this.canvas.clientHeight || window.innerHeight;
     this.computeCamera(viewW, viewH);
@@ -441,8 +579,11 @@ export class World2D {
     ctx.scale(this.camera.scale, this.camera.scale);
     ctx.translate(-this.camera.x, -this.camera.y);
 
-    this.drawArena(ctx, pal);
-    this.drawRoomProps(ctx, pal);
+    // 1-draw blit of cached static room
+    ctx.drawImage(this.roomCache, 0, 0);
+
+    // Animated room sprites (authentic UT Froggit, Flowey, SleepDog, Temmie, Napstablook, SavePoint)
+    this.drawRoomAnimatedSprites(ctx);
     this.drawGate(ctx, pal);
     this.drawNpc(ctx);
     this.drawCards(ctx);
@@ -453,180 +594,40 @@ export class World2D {
     ctx.restore();
   }
 
-  drawArena(ctx, pal) {
-    // Textured pixel-art floor
-    const floorPat = this.getTexturePattern(`${this.theme}_floor`);
-    if (floorPat) {
-      ctx.fillStyle = floorPat;
-      ctx.fillRect(56, 136, WORLD_W - 112, WORLD_H - 176);
-    } else {
-      const tile = 60;
-      for (let gx = 60; gx < WORLD_W - 60; gx += tile) {
-        for (let gy = 140; gy < WORLD_H - 40; gy += tile) {
-          const checker = ((gx / tile) + (gy / tile)) % 2 === 0;
-          ctx.fillStyle = checker ? pal.floorA : pal.floorB;
-          ctx.fillRect(gx, gy, tile, tile);
-        }
-      }
+  drawRoomAnimatedSprites(ctx) {
+    const f2 = Math.floor(this.time * 2) % 2;
+    const saveSprite = this.getSprite(f2 === 0 ? 'savepoint_0.png' : 'savepoint_1.png');
+    if (saveSprite.complete && saveSprite.naturalWidth > 0) {
+      ctx.drawImage(saveSprite, 690, 720, 34, 34);
     }
 
-    // Center Undertale ceremonial carpet / path leading to Gate
-    ctx.fillStyle = pal.path;
-    ctx.fillRect(WORLD_W / 2 - 74, 136, 148, WORLD_H - 190);
-    ctx.strokeStyle = pal.trim;
-    ctx.lineWidth = 4;
-    ctx.strokeRect(WORLD_W / 2 - 74, 136, 148, WORLD_H - 190);
-    ctx.strokeStyle = pal.accent;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(WORLD_W / 2 - 64, 144, 128, WORLD_H - 206);
-
-    // Cross-hallway wings for richer multi-zone room layout
-    ctx.fillStyle = 'rgba(0,0,0,0.14)';
-    ctx.fillRect(100, 460, WORLD_W - 200, 96);
-    ctx.strokeStyle = pal.trim;
-    ctx.lineWidth = 3;
-    ctx.strokeRect(100, 460, WORLD_W - 200, 96);
-
-    // Textured top wall
-    const wallPat = this.getTexturePattern(`${this.theme}_wall`);
-    ctx.fillStyle = wallPat || pal.wallTop;
-    ctx.fillRect(36, 20, WORLD_W - 72, 120);
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
-    ctx.fillRect(36, 108, WORLD_W - 72, 32);
-
-    // Side & bottom textured borders
-    ctx.fillStyle = wallPat || pal.wallFace;
-    ctx.fillRect(32, 20, 32, WORLD_H - 48);
-    ctx.fillRect(WORLD_W - 64, 20, 32, WORLD_H - 48);
-    ctx.fillRect(32, WORLD_H - 44, WORLD_W - 64, 28);
-  }
-
-  drawRoomProps(ctx, pal) {
     if (this.theme === 'ruins') {
-      // Stone pillars with flickering torches
-      const pillars = [
-        [295, 220],
-        [905, 220],
-        [295, 510],
-        [905, 510],
-      ];
-      for (const [px, py] of pillars) {
-        ctx.fillStyle = 'rgba(0,0,0,0.45)';
-        ctx.fillRect(px - 22, py + 24, 44, 12);
-        ctx.fillStyle = '#5b2e70';
-        ctx.fillRect(px - 20, py - 42, 40, 70);
-        ctx.strokeStyle = '#9d62b5';
-        ctx.lineWidth = 3;
-        ctx.strokeRect(px - 20, py - 42, 40, 70);
-        // Torch flame
-        const flicker = Math.sin(this.time * 12 + px) * 3;
+      // Animated torch flames on pillars
+      const flicker = Math.sin(this.time * 12) * 2;
+      [[295, 220], [905, 220], [295, 510], [905, 510]].forEach(([px, py]) => {
         ctx.fillStyle = '#ff9f1c';
         ctx.fillRect(px - 6, py - 56 + flicker * 0.4, 12, 12);
         ctx.fillStyle = '#ffe66d';
         ctx.fillRect(px - 3, py - 52, 6, 8);
-      }
-
-      // Golden buttercup flower patch + red autumn leaf piles
-      const flowers = [
-        [135, 220],
-        [165, 238],
-        [1045, 225],
-        [1070, 245],
-      ];
-      for (const [fx, fy] of flowers) {
-        ctx.fillStyle = '#2d6a4f';
-        ctx.fillRect(fx - 6, fy, 12, 8);
-        ctx.fillStyle = '#ffe66d';
-        ctx.fillRect(fx - 4, fy - 4, 8, 6);
-      }
-
-      // Ruins puzzle floor switches
-      [
-        [520, 300],
-        [680, 300],
-      ].forEach(([sx, sy]) => {
-        ctx.fillStyle = '#2c1638';
-        ctx.fillRect(sx - 14, sy - 14, 28, 28);
-        ctx.strokeStyle = '#f7d547';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(sx - 14, sy - 14, 28, 28);
       });
+      const froggit = this.getSprite(f2 === 0 ? 'froggit_0.png' : 'froggit_1.png');
+      if (froggit.complete && froggit.naturalWidth > 0) ctx.drawImage(froggit, 110, 340, 44, 42);
+      const flowey = this.getSprite(f2 === 0 ? 'flowey_ow_0.png' : 'flowey_ow_1.png');
+      if (flowey.complete && flowey.naturalWidth > 0) ctx.drawImage(flowey, 1020, 210, 36, 36);
+      const donut = this.getSprite('spider_donut.png');
+      if (donut.complete && donut.naturalWidth > 0) ctx.drawImage(donut, 505, 725, 32, 32);
     } else if (this.theme === 'snowdin') {
-      // Snowy pine trees
-      const trees = [
-        [115, 210],
-        [1085, 210],
-        [115, 720],
-        [1085, 720],
-        [300, 225],
-        [900, 225],
-      ];
-      for (const [tx, ty] of trees) {
-        ctx.fillStyle = 'rgba(0,0,0,0.28)';
-        ctx.fillRect(tx - 24, ty + 28, 48, 10);
-        ctx.fillStyle = '#5c3a21';
-        ctx.fillRect(tx - 6, ty + 14, 12, 18);
-        ctx.fillStyle = '#1b4332';
-        ctx.fillRect(tx - 26, ty - 4, 52, 22);
-        ctx.fillRect(tx - 18, ty - 22, 36, 20);
-        ctx.fillStyle = '#e0f2fe';
-        ctx.fillRect(tx - 18, ty - 24, 36, 7);
-        ctx.fillRect(tx - 26, ty - 6, 52, 6);
-      }
-
-      // Cozy lantern posts
-      [
-        [515, 240],
-        [685, 240],
-        [515, 670],
-        [685, 670],
-      ].forEach(([lx, ly]) => {
-        ctx.fillStyle = '#1e293b';
-        ctx.fillRect(lx - 4, ly - 32, 8, 44);
-        ctx.fillStyle = '#fde047';
-        ctx.fillRect(lx - 8, ly - 44, 16, 14);
-        ctx.fillStyle = 'rgba(253, 224, 71, 0.18)';
-        ctx.beginPath();
-        ctx.arc(lx, ly - 36, 28 + Math.sin(this.time * 4) * 2, 0, Math.PI * 2);
-        ctx.fill();
-      });
-
-      // Frozen pond patch
-      ctx.fillStyle = '#93c5fd';
-      ctx.fillRect(250, 480, 120, 56);
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(250, 480, 120, 56);
+      const dog = this.getSprite(f2 === 0 ? 'sleepdog_0.png' : 'sleepdog_1.png');
+      if (dog.complete && dog.naturalWidth > 0) ctx.drawImage(dog, 710, 220, 46, 36);
     } else if (this.theme === 'waterfall') {
-      // Glowing underground water streams + wooden bridges
-      ctx.fillStyle = '#0e4f6e';
-      ctx.fillRect(72, 476, WORLD_W - 144, 64);
-      ctx.fillStyle = 'rgba(57, 229, 255, 0.25)';
-      ctx.fillRect(72, 486, WORLD_W - 144, 12);
-
-      // Center & side wooden plank bridges
-      [280, 600, 920].forEach((bx) => {
-        ctx.fillStyle = '#6b4226';
-        ctx.fillRect(bx - 48, 466, 96, 84);
-        ctx.strokeStyle = '#3b2110';
-        ctx.lineWidth = 3;
-        for (let py = 472; py < 546; py += 14) {
-          ctx.strokeRect(bx - 46, py, 92, 12);
-        }
-      });
-
-      // Echo Flowers & glowing crystals
-      [
-        [140, 230],
-        [1060, 230],
-        [140, 680],
-        [1060, 680],
-      ].forEach(([cx, cy]) => {
-        const pulse = 1 + Math.sin(this.time * 3 + cx) * 0.15;
-        ctx.fillStyle = 'rgba(57, 229, 255, 0.22)';
-        ctx.beginPath();
-        ctx.arc(cx, cy, 28 * pulse, 0, Math.PI * 2);
-        ctx.fill();
+      const temmie = this.getSprite(f2 === 0 ? 'temmie_0.png' : 'temmie_1.png');
+      if (temmie.complete && temmie.naturalWidth > 0) ctx.drawImage(temmie, 110, 220, 42, 42);
+      const blooky = this.getSprite(f2 === 0 ? 'napstablook_0.png' : 'napstablook_1.png');
+      if (blooky.complete && blooky.naturalWidth > 0) {
+        ctx.drawImage(blooky, 1025, 220 + Math.sin(this.time * 2.5) * 6, 38, 48);
+      }
+      // Glowing Echo Flowers
+      [[140, 680], [1060, 680]].forEach(([cx, cy]) => {
         ctx.fillStyle = '#39e5ff';
         ctx.fillRect(cx - 8, cy - 12, 16, 16);
         ctx.fillStyle = '#ffffff';
@@ -657,9 +658,7 @@ export class World2D {
         ctx.drawImage(starImg, -36, -36, 72, 72);
         ctx.restore();
       }
-      if (saveImg.complete) {
-        ctx.drawImage(saveImg, -22, -22, 44, 44);
-      }
+      if (saveImg.complete) ctx.drawImage(saveImg, -22, -22, 44, 44);
       ctx.restore();
     }
 
@@ -672,10 +671,12 @@ export class World2D {
     ctx.fillRect(gx + 2 + slide, gy - 62, 70, 108);
     ctx.strokeRect(gx + 2 + slide, gy - 62, 70, 108);
 
-    ctx.font = 'bold 16px DeterminationMono, monospace';
+    ctx.font = 'bold 17px DeterminationMono, monospace';
     ctx.textAlign = 'center';
+    ctx.fillStyle = '#050508';
+    ctx.fillRect(gx - 72, gy - 96, 144, 22);
     ctx.fillStyle = this.gateUnlocked ? '#ffe66d' : '#ffffff';
-    ctx.fillText(this.gateUnlocked ? 'SAVE / ENTER' : 'LOCKED GATE', gx, gy - 78);
+    ctx.fillText(this.gateUnlocked ? 'SAVE / ENTER' : 'LOCKED GATE', gx, gy - 79);
   }
 
   drawNpc(ctx) {
@@ -704,12 +705,12 @@ export class World2D {
       const isHint = this.hintSymbol && card.symbol === this.hintSymbol;
       const isHover = this.hoveredCardUid === card.uid;
       const isNearest = this.nearestCard && this.nearestCard.uid === card.uid;
-      const bob = Math.sin(this.time * 2.6 + card.x * 0.02) * 3.5;
+      const bob = Math.sin(this.time * 2.6 + card.x * 0.02) * 3;
 
       const cx = card.x;
       const cy = card.y + bob;
-      const w = 74;
-      const h = 84;
+      const w = 84;
+      const h = 94;
 
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
       ctx.fillRect(cx - w / 2 + 4, cy + h / 2 - 4, w - 8, 8);
@@ -726,31 +727,33 @@ export class World2D {
       ctx.lineWidth = 3.5;
       ctx.strokeRect(cx - w / 2, cy - h / 2, w, h);
 
-      ctx.font = 'bold 13px DeterminationMono, monospace';
+      ctx.font = 'bold 14px DeterminationMono, monospace';
       ctx.textAlign = 'left';
       ctx.fillStyle = el?.accent || '#ffe66d';
-      ctx.fillText(String(el?.number ?? ''), cx - w / 2 + 7, cy - h / 2 + 16);
+      ctx.fillText(String(el?.number ?? ''), cx - w / 2 + 7, cy - h / 2 + 18);
 
       ctx.font = 'bold 28px DeterminationSans, DeterminationMono, monospace';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(card.symbol, cx, cy + 8);
+      ctx.fillText(card.symbol, cx, cy + 6);
 
-      ctx.font = '13px Cubic11, sans-serif';
-      ctx.fillStyle = '#d8dee9';
-      ctx.fillText(el?.zhName || '', cx, cy + h / 2 - 10);
+      // Larger, sharper pixel Chinese text ("中文字dp多一點，像素字")
+      ctx.font = 'bold 18px Cubic11, monospace';
+      ctx.fillStyle = '#000000';
+      ctx.fillText(el?.zhName || '', cx + 1, cy + h / 2 - 11);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText(el?.zhName || '', cx, cy + h / 2 - 12);
 
-      // Undertale [Z] PICK prompt above nearest card
       if (isNearest) {
         const py = cy - h / 2 - 26 + Math.sin(this.time * 6) * 2;
         ctx.fillStyle = '#050508';
-        ctx.fillRect(cx - 42, py - 14, 84, 22);
+        ctx.fillRect(cx - 44, py - 14, 88, 24);
         ctx.strokeStyle = '#ffe66d';
         ctx.lineWidth = 2.5;
-        ctx.strokeRect(cx - 42, py - 14, 84, 22);
-        ctx.font = 'bold 13px DeterminationMono, Cubic11, monospace';
+        ctx.strokeRect(cx - 44, py - 14, 88, 24);
+        ctx.font = 'bold 14px DeterminationMono, Cubic11, monospace';
         ctx.fillStyle = '#ffe66d';
-        ctx.fillText('[Z] PICK', cx, py + 2);
+        ctx.fillText('[Z] PICK', cx, py + 3);
       }
     }
   }
