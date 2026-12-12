@@ -51,6 +51,8 @@ const els = {
   joystickZone: document.getElementById('joystick-zone'),
   joystickBase: document.getElementById('joystick-base'),
   joystickKnob: document.getElementById('joystick-knob'),
+  btnPickZ: document.getElementById('btn-pick-z'),
+  pickZLabel: document.getElementById('pick-z-label'),
 };
 
 let charIndex = 0;
@@ -67,7 +69,55 @@ const world = new World2D(els.canvas, {
     setDialogue(lvl.npc, lvl.riddle);
     audio.playSfx('save', 0.45);
   },
+  onNearestChange: (card) => {
+    if (!els.btnPickZ) return;
+    if (card && !gs.gateUnlocked && !gs.levelFailed) {
+      els.btnPickZ.disabled = false;
+      els.pickZLabel.textContent = `PICK ${card.symbol}`;
+    } else {
+      els.btnPickZ.disabled = true;
+      els.pickZLabel.textContent = 'PICK';
+    }
+  },
 });
+
+function animateJumpToBar(card, elementInfo) {
+  const start = world.worldToScreen(card.x, card.y);
+  const targetRect = els.wordSlots.getBoundingClientRect();
+  const endX = targetRect.left + Math.min(targetRect.width - 24, 30 + gs.collected.length * 34);
+  const endY = targetRect.top + targetRect.height / 2;
+
+  const flyer = document.createElement('div');
+  flyer.className = 'flying-bar-card';
+  flyer.style.borderColor = elementInfo?.color || '#ffe66d';
+  flyer.textContent = card.symbol;
+  flyer.style.left = `${start.x}px`;
+  flyer.style.top = `${start.y}px`;
+  document.body.appendChild(flyer);
+
+  const duration = 360;
+  const t0 = performance.now();
+  function step(now) {
+    const t = Math.min(1, (now - t0) / duration);
+    const ease = 1 - Math.pow(1 - t, 3);
+    const cx = start.x + (endX - start.x) * ease;
+    const arcLift = Math.sin(t * Math.PI) * 90;
+    const cy = start.y + (endY - start.y) * ease - arcLift;
+    const scale = 1 - 0.42 * ease;
+    flyer.style.left = `${cx}px`;
+    flyer.style.top = `${cy}px`;
+    flyer.style.transform = `translate(-50%, -50%) scale(${scale})`;
+    if (t < 1) {
+      requestAnimationFrame(step);
+    } else {
+      flyer.remove();
+      els.wordSlots.classList.add('bar-pop');
+      setTimeout(() => els.wordSlots.classList.remove('bar-pop'), 220);
+      syncHud();
+    }
+  }
+  requestAnimationFrame(step);
+}
 
 function showToast(msg, isError = false) {
   els.toast.textContent = msg;
@@ -121,7 +171,7 @@ function syncHud() {
   if (gs.collected.length === 0) {
     const span = document.createElement('span');
     span.className = 'word-slot-empty';
-    span.textContent = '收集 >= 2 個元素拼字';
+    span.textContent = '靠近元素按 Z 撿起';
     els.wordSlots.appendChild(span);
   } else {
     for (const item of gs.collected) {
@@ -160,7 +210,7 @@ function handleCollectCard(uid) {
 
   audio.playSfx('pull', 0.45);
   setTimeout(() => audio.playSfx('collect', 0.65), 90);
-  world.triggerCollectFly(res.card);
+  animateJumpToBar(res.card, res.element);
 
   const el = res.element;
   if (el) {
@@ -254,6 +304,10 @@ els.btnStart.addEventListener('click', () => {
   loadCurrentStage();
 });
 
+els.btnPickZ.addEventListener('click', () => {
+  if (gameStarted) world.pickNearestCard();
+});
+
 els.btnSubmit.addEventListener('click', handleSubmit);
 
 els.btnUndo.addEventListener('click', () => {
@@ -331,16 +385,20 @@ els.btnFinishQueue.addEventListener('click', () => {
   els.modalStart.classList.remove('hidden');
 });
 
-// Keyboard shortcuts
+// Keyboard shortcuts (Undertale: Z = Pick up, X = Undo, Space/Enter = Submit)
 window.addEventListener('keydown', (e) => {
   if (!gameStarted) return;
-  if (e.code === 'Space' || e.code === 'Enter') {
+  if (e.code === 'KeyZ') {
+    e.preventDefault();
+    world.pickNearestCard();
+  } else if (e.code === 'KeyX' || e.code === 'Backspace') {
+    e.preventDefault();
+    els.btnUndo.click();
+  } else if (e.code === 'Space' || e.code === 'Enter') {
     e.preventDefault();
     handleSubmit();
   } else if (e.code === 'KeyH') {
     els.btnHint.click();
-  } else if (e.code === 'KeyZ') {
-    els.btnUndo.click();
   } else if (e.code === 'KeyR') {
     els.btnReset.click();
   }

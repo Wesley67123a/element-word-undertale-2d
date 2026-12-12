@@ -8,10 +8,11 @@ const NPC_POS = { x: 455, y: 138 };
 const PLAYER_SPAWN = { x: 600, y: 790 };
 
 const SPRITE_BASE = './assets/undertale/sprites/';
+const TEXTURE_BASE = './assets/undertale/textures/';
 
-function loadImage(filename) {
+function loadImage(src) {
   const img = new Image();
-  img.src = SPRITE_BASE + filename;
+  img.src = src;
   return img;
 }
 
@@ -38,7 +39,7 @@ const CHARACTER_SPRITES = {
 
 const THEME_PALETTES = {
   ruins: {
-    bg: '#1c0f24',
+    bg: '#180c20',
     floorA: '#351c42',
     floorB: '#2d1738',
     path: '#4b285c',
@@ -48,7 +49,7 @@ const THEME_PALETTES = {
     trim: '#9d62b5',
   },
   snowdin: {
-    bg: '#0e1b2d',
+    bg: '#0c1828',
     floorA: '#d9ecff',
     floorB: '#c5def7',
     path: '#8fb4db',
@@ -58,7 +59,7 @@ const THEME_PALETTES = {
     trim: '#76a9d6',
   },
   waterfall: {
-    bg: '#081523',
+    bg: '#07131f',
     floorA: '#13283d',
     floorB: '#102133',
     path: '#1d405c',
@@ -76,6 +77,7 @@ export class World2D {
     this.onCollectCard = callbacks.onCollectCard || (() => {});
     this.onEnterGate = callbacks.onEnterGate || (() => {});
     this.onNpcInteract = callbacks.onNpcInteract || (() => {});
+    this.onNearestChange = callbacks.onNearestChange || (() => {});
 
     this.characterId = 'frisk';
     this.theme = 'ruins';
@@ -83,6 +85,7 @@ export class World2D {
     this.cards = [];
     this.gateUnlocked = false;
     this.hintSymbol = null;
+    this.nearestCard = null;
 
     this.player = {
       x: PLAYER_SPAWN.x,
@@ -96,9 +99,8 @@ export class World2D {
 
     this.inputVec = { x: 0, y: 0 };
     this.keys = new Set();
-    this.camera = { x: WORLD_W / 2, y: WORLD_H / 2, scale: 1 };
+    this.camera = { x: WORLD_W / 2, y: WORLD_H / 2, scale: 1, viewW: 1280, viewH: 720 };
     this.hoveredCardUid = null;
-    this.flyingCards = [];
     this.particles = [];
     this.ambientParticles = [];
     this.gateOpenProgress = 0;
@@ -106,16 +108,40 @@ export class World2D {
     this.gateCooldown = 0;
 
     this.spriteCache = new Map();
+    this.textureCache = new Map();
+    this.patternCache = new Map();
     this.preloadSprites();
+    this.preloadTextures();
     this.initAmbientParticles();
     this.bindEvents();
   }
 
   getSprite(filename) {
     if (!this.spriteCache.has(filename)) {
-      this.spriteCache.set(filename, loadImage(filename));
+      this.spriteCache.set(filename, loadImage(SPRITE_BASE + filename));
     }
     return this.spriteCache.get(filename);
+  }
+
+  getTexturePattern(key) {
+    if (this.patternCache.has(key)) return this.patternCache.get(key);
+    const img = this.textureCache.get(key);
+    if (img && img.complete && img.naturalWidth > 0) {
+      const pat = this.ctx.createPattern(img, 'repeat');
+      if (pat) {
+        this.patternCache.set(key, pat);
+        return pat;
+      }
+    }
+    return null;
+  }
+
+  preloadTextures() {
+    ['ruins_floor', 'ruins_wall', 'snowdin_floor', 'snowdin_wall', 'waterfall_floor', 'waterfall_wall'].forEach(
+      (name) => {
+        this.textureCache.set(name, loadImage(`${TEXTURE_BASE}${name}.png`));
+      }
+    );
   }
 
   preloadSprites() {
@@ -142,7 +168,7 @@ export class World2D {
   }
 
   initAmbientParticles() {
-    this.ambientParticles = Array.from({ length: 28 }, () => ({
+    this.ambientParticles = Array.from({ length: 34 }, () => ({
       x: Math.random() * WORLD_W,
       y: Math.random() * WORLD_H,
       speed: 14 + Math.random() * 24,
@@ -174,7 +200,7 @@ export class World2D {
       const pt = this.screenToWorld(e.clientX, e.clientY);
       const hit = this.findCardAt(pt.x, pt.y);
       if (hit) {
-        this.spawnBurst(hit.x, hit.y, '#ffe66d', 10);
+        this.spawnBurst(hit.x, hit.y, '#ffe66d', 12);
         this.onCollectCard(hit.uid);
         return;
       }
@@ -206,7 +232,8 @@ export class World2D {
     this.gateUnlocked = false;
     this.gateOpenProgress = 0;
     this.hintSymbol = null;
-    this.flyingCards = [];
+    this.nearestCard = null;
+    this.onNearestChange(null);
     this.particles = [];
     this.player.x = PLAYER_SPAWN.x;
     this.player.y = PLAYER_SPAWN.y;
@@ -220,16 +247,22 @@ export class World2D {
     this.hintSymbol = hintSymbol;
   }
 
-  triggerCollectFly(card) {
-    const el = getElementInfo(card.symbol);
-    this.flyingCards.push({
-      x: card.x,
-      y: card.y,
-      symbol: card.symbol,
-      color: el?.color || '#ffe66d',
-      progress: 0,
-    });
-    this.spawnBurst(card.x, card.y, el?.color || '#ffe66d', 14);
+  pickNearestCard() {
+    if (this.nearestCard && !this.nearestCard.collected) {
+      this.spawnBurst(this.nearestCard.x, this.nearestCard.y, '#ffe66d', 14);
+      this.onCollectCard(this.nearestCard.uid);
+      return true;
+    }
+    return false;
+  }
+
+  worldToScreen(wx, wy) {
+    const rect = this.canvas.getBoundingClientRect();
+    const { x, y, scale, viewW, viewH } = this.camera;
+    return {
+      x: rect.left + (wx - x) * scale + viewW / 2,
+      y: rect.top + (wy - y) * scale + viewH / 2,
+    };
   }
 
   spawnBurst(x, y, color, count = 12) {
@@ -265,7 +298,6 @@ export class World2D {
     const isNarrow = viewW < 720;
     const usableH = isNarrow ? viewH : Math.max(360, viewH - 160);
     const minScale = Math.min(viewW / WORLD_W, usableH / WORLD_H);
-    // On mobile portrait screens, zoom in slightly so sprites & cards are crisp and readable
     const scale = isNarrow ? Math.max(minScale * 1.45, 0.56) : Math.max(minScale * 0.96, 0.52);
 
     const visibleW = viewW / scale;
@@ -319,7 +351,6 @@ export class World2D {
     this.time += dt;
     if (this.gateCooldown > 0) this.gateCooldown -= dt;
 
-    // Movement vector from keyboard + virtual joystick
     let dx = this.inputVec.x;
     let dy = this.inputVec.y;
     if (this.keys.has('ArrowLeft') || this.keys.has('KeyA')) dx -= 1;
@@ -331,7 +362,7 @@ export class World2D {
     if (len > 0.08) {
       const nx = dx / Math.max(1, len);
       const ny = dy / Math.max(1, len);
-      const speed = 265;
+      const speed = 275;
       this.player.x = Math.max(92, Math.min(WORLD_W - 92, this.player.x + nx * speed * dt));
       this.player.y = Math.max(125, Math.min(WORLD_H - 72, this.player.y + ny * speed * dt));
 
@@ -351,16 +382,22 @@ export class World2D {
       this.player.walkTimer = 0;
     }
 
-    // Proximity card pickup
+    // Find nearest uncollected card within touch/pick range (require pressing Z or clicking to pick)
+    let closest = null;
+    let closestDist = 82;
     for (const c of this.cards) {
       if (c.collected) continue;
-      if (Math.hypot(this.player.x - c.x, this.player.y - c.y) < 56) {
-        this.onCollectCard(c.uid);
-        break;
+      const d = Math.hypot(this.player.x - c.x, this.player.y - c.y);
+      if (d < closestDist) {
+        closestDist = d;
+        closest = c;
       }
     }
+    if ((this.nearestCard?.uid || null) !== (closest?.uid || null)) {
+      this.nearestCard = closest;
+      this.onNearestChange(closest);
+    }
 
-    // Gate unlock animation & entry check
     const targetOpen = this.gateUnlocked ? 1 : 0;
     this.gateOpenProgress += (targetOpen - this.gateOpenProgress) * Math.min(1, dt * 5);
 
@@ -371,16 +408,6 @@ export class World2D {
       }
     }
 
-    // Update flying cards
-    for (let i = this.flyingCards.length - 1; i >= 0; i--) {
-      const fc = this.flyingCards[i];
-      fc.progress += dt * 3.4;
-      if (fc.progress >= 1) {
-        this.flyingCards.splice(i, 1);
-      }
-    }
-
-    // Update particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.x += p.vx * dt;
@@ -389,7 +416,6 @@ export class World2D {
       if (p.life <= 0) this.particles.splice(i, 1);
     }
 
-    // Ambient particles
     for (const ap of this.ambientParticles) {
       ap.y += ap.speed * dt * (this.theme === 'snowdin' ? 1 : -0.4);
       ap.x += Math.sin(this.time * 1.5 + ap.phase) * 12 * dt;
@@ -416,11 +442,11 @@ export class World2D {
     ctx.translate(-this.camera.x, -this.camera.y);
 
     this.drawArena(ctx, pal);
+    this.drawRoomProps(ctx, pal);
     this.drawGate(ctx, pal);
     this.drawNpc(ctx);
     this.drawCards(ctx);
     this.drawPlayer(ctx);
-    this.drawFlyingCards(ctx);
     this.drawParticles(ctx);
     this.drawAmbient(ctx, pal);
 
@@ -428,62 +454,183 @@ export class World2D {
   }
 
   drawArena(ctx, pal) {
-    // Main floor
-    const tile = 60;
-    for (let gx = 60; gx < WORLD_W - 60; gx += tile) {
-      for (let gy = 140; gy < WORLD_H - 40; gy += tile) {
-        const checker = ((gx / tile) + (gy / tile)) % 2 === 0;
-        ctx.fillStyle = checker ? pal.floorA : pal.floorB;
-        ctx.fillRect(gx, gy, tile, tile);
+    // Textured pixel-art floor
+    const floorPat = this.getTexturePattern(`${this.theme}_floor`);
+    if (floorPat) {
+      ctx.fillStyle = floorPat;
+      ctx.fillRect(56, 136, WORLD_W - 112, WORLD_H - 176);
+    } else {
+      const tile = 60;
+      for (let gx = 60; gx < WORLD_W - 60; gx += tile) {
+        for (let gy = 140; gy < WORLD_H - 40; gy += tile) {
+          const checker = ((gx / tile) + (gy / tile)) % 2 === 0;
+          ctx.fillStyle = checker ? pal.floorA : pal.floorB;
+          ctx.fillRect(gx, gy, tile, tile);
+        }
       }
     }
 
-    // Center Undertale path leading to Gate
+    // Center Undertale ceremonial carpet / path leading to Gate
     ctx.fillStyle = pal.path;
-    ctx.fillRect(WORLD_W / 2 - 70, 130, 140, WORLD_H - 190);
+    ctx.fillRect(WORLD_W / 2 - 74, 136, 148, WORLD_H - 190);
     ctx.strokeStyle = pal.trim;
     ctx.lineWidth = 4;
-    ctx.strokeRect(WORLD_W / 2 - 70, 130, 140, WORLD_H - 190);
+    ctx.strokeRect(WORLD_W / 2 - 74, 136, 148, WORLD_H - 190);
+    ctx.strokeStyle = pal.accent;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(WORLD_W / 2 - 64, 144, 128, WORLD_H - 206);
 
-    // Top brick / cavern wall
-    ctx.fillStyle = pal.wallTop;
-    ctx.fillRect(40, 20, WORLD_W - 80, 72);
-    ctx.fillStyle = pal.wallFace;
-    ctx.fillRect(40, 92, WORLD_W - 80, 52);
-
-    // Pixel wall bricks
-    ctx.strokeStyle = pal.bg;
+    // Cross-hallway wings for richer multi-zone room layout
+    ctx.fillStyle = 'rgba(0,0,0,0.14)';
+    ctx.fillRect(100, 460, WORLD_W - 200, 96);
+    ctx.strokeStyle = pal.trim;
     ctx.lineWidth = 3;
-    for (let bx = 60; bx < WORLD_W - 60; bx += 80) {
-      ctx.strokeRect(bx, 24, 76, 32);
-      ctx.strokeRect(bx + 24, 58, 76, 32);
-    }
+    ctx.strokeRect(100, 460, WORLD_W - 200, 96);
 
-    // Side & bottom pixel borders
-    ctx.fillStyle = pal.wallFace;
-    ctx.fillRect(36, 20, 28, WORLD_H - 50);
-    ctx.fillRect(WORLD_W - 64, 20, 28, WORLD_H - 50);
-    ctx.fillRect(36, WORLD_H - 44, WORLD_W - 72, 28);
+    // Textured top wall
+    const wallPat = this.getTexturePattern(`${this.theme}_wall`);
+    ctx.fillStyle = wallPat || pal.wallTop;
+    ctx.fillRect(36, 20, WORLD_W - 72, 120);
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fillRect(36, 108, WORLD_W - 72, 32);
 
-    // Theme-specific floor details (leaves / snowdrifts / glowing pools)
+    // Side & bottom textured borders
+    ctx.fillStyle = wallPat || pal.wallFace;
+    ctx.fillRect(32, 20, 32, WORLD_H - 48);
+    ctx.fillRect(WORLD_W - 64, 20, 32, WORLD_H - 48);
+    ctx.fillRect(32, WORLD_H - 44, WORLD_W - 64, 28);
+  }
+
+  drawRoomProps(ctx, pal) {
     if (this.theme === 'ruins') {
-      ctx.fillStyle = '#c94a38';
-      [[220, 320], [960, 340], [260, 680], [920, 710]].forEach(([lx, ly]) => {
-        ctx.fillRect(lx, ly, 16, 10);
-        ctx.fillRect(lx + 12, ly + 8, 12, 8);
+      // Stone pillars with flickering torches
+      const pillars = [
+        [295, 220],
+        [905, 220],
+        [295, 510],
+        [905, 510],
+      ];
+      for (const [px, py] of pillars) {
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.fillRect(px - 22, py + 24, 44, 12);
+        ctx.fillStyle = '#5b2e70';
+        ctx.fillRect(px - 20, py - 42, 40, 70);
+        ctx.strokeStyle = '#9d62b5';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(px - 20, py - 42, 40, 70);
+        // Torch flame
+        const flicker = Math.sin(this.time * 12 + px) * 3;
+        ctx.fillStyle = '#ff9f1c';
+        ctx.fillRect(px - 6, py - 56 + flicker * 0.4, 12, 12);
+        ctx.fillStyle = '#ffe66d';
+        ctx.fillRect(px - 3, py - 52, 6, 8);
+      }
+
+      // Golden buttercup flower patch + red autumn leaf piles
+      const flowers = [
+        [135, 220],
+        [165, 238],
+        [1045, 225],
+        [1070, 245],
+      ];
+      for (const [fx, fy] of flowers) {
+        ctx.fillStyle = '#2d6a4f';
+        ctx.fillRect(fx - 6, fy, 12, 8);
+        ctx.fillStyle = '#ffe66d';
+        ctx.fillRect(fx - 4, fy - 4, 8, 6);
+      }
+
+      // Ruins puzzle floor switches
+      [
+        [520, 300],
+        [680, 300],
+      ].forEach(([sx, sy]) => {
+        ctx.fillStyle = '#2c1638';
+        ctx.fillRect(sx - 14, sy - 14, 28, 28);
+        ctx.strokeStyle = '#f7d547';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(sx - 14, sy - 14, 28, 28);
       });
     } else if (this.theme === 'snowdin') {
-      ctx.fillStyle = '#2d6a4f';
-      [[110, 240], [1060, 240], [110, 740], [1060, 740]].forEach(([tx, ty]) => {
-        ctx.fillRect(tx - 16, ty, 32, 26);
-        ctx.fillRect(tx - 24, ty + 20, 48, 24);
-      });
-    } else if (this.theme === 'waterfall') {
-      ctx.fillStyle = 'rgba(57, 229, 255, 0.22)';
-      [[170, 270], [1010, 270], [170, 720], [1010, 720]].forEach(([px, py]) => {
+      // Snowy pine trees
+      const trees = [
+        [115, 210],
+        [1085, 210],
+        [115, 720],
+        [1085, 720],
+        [300, 225],
+        [900, 225],
+      ];
+      for (const [tx, ty] of trees) {
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.fillRect(tx - 24, ty + 28, 48, 10);
+        ctx.fillStyle = '#5c3a21';
+        ctx.fillRect(tx - 6, ty + 14, 12, 18);
+        ctx.fillStyle = '#1b4332';
+        ctx.fillRect(tx - 26, ty - 4, 52, 22);
+        ctx.fillRect(tx - 18, ty - 22, 36, 20);
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillRect(tx - 18, ty - 24, 36, 7);
+        ctx.fillRect(tx - 26, ty - 6, 52, 6);
+      }
+
+      // Cozy lantern posts
+      [
+        [515, 240],
+        [685, 240],
+        [515, 670],
+        [685, 670],
+      ].forEach(([lx, ly]) => {
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(lx - 4, ly - 32, 8, 44);
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(lx - 8, ly - 44, 16, 14);
+        ctx.fillStyle = 'rgba(253, 224, 71, 0.18)';
         ctx.beginPath();
-        ctx.arc(px, py, 34 + Math.sin(this.time * 2) * 3, 0, Math.PI * 2);
+        ctx.arc(lx, ly - 36, 28 + Math.sin(this.time * 4) * 2, 0, Math.PI * 2);
         ctx.fill();
+      });
+
+      // Frozen pond patch
+      ctx.fillStyle = '#93c5fd';
+      ctx.fillRect(250, 480, 120, 56);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(250, 480, 120, 56);
+    } else if (this.theme === 'waterfall') {
+      // Glowing underground water streams + wooden bridges
+      ctx.fillStyle = '#0e4f6e';
+      ctx.fillRect(72, 476, WORLD_W - 144, 64);
+      ctx.fillStyle = 'rgba(57, 229, 255, 0.25)';
+      ctx.fillRect(72, 486, WORLD_W - 144, 12);
+
+      // Center & side wooden plank bridges
+      [280, 600, 920].forEach((bx) => {
+        ctx.fillStyle = '#6b4226';
+        ctx.fillRect(bx - 48, 466, 96, 84);
+        ctx.strokeStyle = '#3b2110';
+        ctx.lineWidth = 3;
+        for (let py = 472; py < 546; py += 14) {
+          ctx.strokeRect(bx - 46, py, 92, 12);
+        }
+      });
+
+      // Echo Flowers & glowing crystals
+      [
+        [140, 230],
+        [1060, 230],
+        [140, 680],
+        [1060, 680],
+      ].forEach(([cx, cy]) => {
+        const pulse = 1 + Math.sin(this.time * 3 + cx) * 0.15;
+        ctx.fillStyle = 'rgba(57, 229, 255, 0.22)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, 28 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#39e5ff';
+        ctx.fillRect(cx - 8, cy - 12, 16, 16);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(cx - 4, cy - 8, 8, 8);
       });
     }
   }
@@ -492,14 +639,12 @@ export class World2D {
     const gx = GATE_POS.x;
     const gy = GATE_POS.y;
 
-    // Archway frame
     ctx.fillStyle = '#111111';
     ctx.fillRect(gx - 78, gy - 68, 156, 118);
     ctx.strokeStyle = this.gateUnlocked ? '#ffe66d' : pal.trim;
     ctx.lineWidth = 6;
     ctx.strokeRect(gx - 78, gy - 68, 156, 118);
 
-    // Swirling SAVE portal inside when open
     if (this.gateOpenProgress > 0.08) {
       const saveImg = this.getSprite(Math.floor(this.time * 4) % 2 === 0 ? 'btn_save_0.png' : 'btn_save_1.png');
       const starImg = this.getSprite('starburst.png');
@@ -518,7 +663,6 @@ export class World2D {
       ctx.restore();
     }
 
-    // Double doors sliding open
     const slide = this.gateOpenProgress * 58;
     ctx.fillStyle = '#2d1c3a';
     ctx.strokeStyle = '#ffffff';
@@ -528,7 +672,6 @@ export class World2D {
     ctx.fillRect(gx + 2 + slide, gy - 62, 70, 108);
     ctx.strokeRect(gx + 2 + slide, gy - 62, 70, 108);
 
-    // Gate status label
     ctx.font = 'bold 16px DeterminationMono, monospace';
     ctx.textAlign = 'center';
     ctx.fillStyle = this.gateUnlocked ? '#ffe66d' : '#ffffff';
@@ -560,8 +703,7 @@ export class World2D {
       const el = getElementInfo(card.symbol);
       const isHint = this.hintSymbol && card.symbol === this.hintSymbol;
       const isHover = this.hoveredCardUid === card.uid;
-      const dist = Math.hypot(this.player.x - card.x, this.player.y - card.y);
-      const isNear = dist < 95;
+      const isNearest = this.nearestCard && this.nearestCard.uid === card.uid;
       const bob = Math.sin(this.time * 2.6 + card.x * 0.02) * 3.5;
 
       const cx = card.x;
@@ -569,40 +711,47 @@ export class World2D {
       const w = 74;
       const h = 84;
 
-      // Shadow
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
       ctx.fillRect(cx - w / 2 + 4, cy + h / 2 - 4, w - 8, 8);
 
-      // Highlight aura for hint or hover
-      if (isHint || isHover || isNear) {
-        ctx.strokeStyle = isHint ? '#ffe66d' : '#5ce1e6';
+      if (isHint || isHover || isNearest) {
+        ctx.strokeStyle = isNearest || isHint ? '#ffe66d' : '#5ce1e6';
         ctx.lineWidth = 4;
         ctx.strokeRect(cx - w / 2 - 5, cy - h / 2 - 5, w + 10, h + 10);
       }
 
-      // Undertale battle-box card body
       ctx.fillStyle = '#09090d';
       ctx.fillRect(cx - w / 2, cy - h / 2, w, h);
       ctx.strokeStyle = el?.color || '#ffffff';
       ctx.lineWidth = 3.5;
       ctx.strokeRect(cx - w / 2, cy - h / 2, w, h);
 
-      // Atomic number
       ctx.font = 'bold 13px DeterminationMono, monospace';
       ctx.textAlign = 'left';
       ctx.fillStyle = el?.accent || '#ffe66d';
       ctx.fillText(String(el?.number ?? ''), cx - w / 2 + 7, cy - h / 2 + 16);
 
-      // Symbol
       ctx.font = 'bold 28px DeterminationSans, DeterminationMono, monospace';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#ffffff';
       ctx.fillText(card.symbol, cx, cy + 8);
 
-      // Chinese name
       ctx.font = '13px Cubic11, sans-serif';
       ctx.fillStyle = '#d8dee9';
       ctx.fillText(el?.zhName || '', cx, cy + h / 2 - 10);
+
+      // Undertale [Z] PICK prompt above nearest card
+      if (isNearest) {
+        const py = cy - h / 2 - 26 + Math.sin(this.time * 6) * 2;
+        ctx.fillStyle = '#050508';
+        ctx.fillRect(cx - 42, py - 14, 84, 22);
+        ctx.strokeStyle = '#ffe66d';
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(cx - 42, py - 14, 84, 22);
+        ctx.font = 'bold 13px DeterminationMono, Cubic11, monospace';
+        ctx.fillStyle = '#ffe66d';
+        ctx.fillText('[Z] PICK', cx, py + 2);
+      }
     }
   }
 
@@ -612,7 +761,6 @@ export class World2D {
     const filename = frames[this.player.frame % frames.length];
     const img = this.getSprite(filename);
 
-    // Shadow
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     ctx.beginPath();
     ctx.ellipse(this.player.x, this.player.y + 26, 18, 7, 0, 0, Math.PI * 2);
@@ -625,28 +773,6 @@ export class World2D {
     } else {
       const heart = this.getSprite('heart_red_1.png');
       if (heart.complete) ctx.drawImage(heart, this.player.x - 16, this.player.y - 16, 32, 32);
-    }
-  }
-
-  drawFlyingCards(ctx) {
-    for (const fc of this.flyingCards) {
-      const t = Math.min(1, fc.progress);
-      const x = fc.x + (this.player.x - fc.x) * t;
-      const y = fc.y + (this.player.y - fc.y) * t - Math.sin(t * Math.PI) * 55;
-      const scale = 1 - t * 0.45;
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.scale(scale, scale);
-      ctx.fillStyle = '#09090d';
-      ctx.strokeStyle = fc.color;
-      ctx.lineWidth = 3;
-      ctx.fillRect(-26, -28, 52, 56);
-      ctx.strokeRect(-26, -28, 52, 56);
-      ctx.font = 'bold 22px DeterminationMono, monospace';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(fc.symbol, 0, 8);
-      ctx.restore();
     }
   }
 

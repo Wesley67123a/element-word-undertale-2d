@@ -68,7 +68,7 @@
         <button id="btn-bgm" class="ut-btn ut-btn-sm" title="切換音樂">BGM: Ruins</button>
         <button id="btn-mute" class="ut-btn ut-btn-sm" title="靜音/開啟聲音">SFX ON</button>
         <button id="btn-hint" class="ut-btn ut-btn-sm" title="提示 (H)">HINT</button>
-        <button id="btn-undo" class="ut-btn ut-btn-sm" title="撤銷 (Z)">UNDO</button>
+        <button id="btn-undo" class="ut-btn ut-btn-sm" title="撤銷 (X)">UNDO (X)</button>
         <button id="btn-reset" class="ut-btn ut-btn-sm" title="重來 (R)">RESET</button>
       </div>
     </header>
@@ -85,6 +85,12 @@
       </div>
     </div>
 
+    <!-- [Z] PICK TOUCH BUTTON -->
+    <button id="btn-pick-z" class="ut-pick-z-btn" disabled title="靠近元素後按 Z 撿起">
+      <span class="pick-key-badge">Z</span>
+      <span id="pick-z-label">PICK</span>
+    </button>
+
     <!-- BOTTOM UNDERTALE DIALOGUE BOX -->
     <section class="ut-dialogue-wrap">
       <div class="ut-dialogue-box">
@@ -93,7 +99,7 @@
         </div>
         <div class="ut-dialogue-content">
           <div id="dialogue-speaker" class="ut-speaker">* TORIEL</div>
-          <div id="dialogue-text" class="ut-dialogue-text">* 歡迎來到元素地下世界！收集至少 2 個元素拼出任意英文單字並按 SUBMIT！</div>
+          <div id="dialogue-text" class="ut-dialogue-text">* 歡迎來到元素地下世界！走到元素旁按 Z 撿起，拼出任意英文單字並按 SUBMIT！</div>
         </div>
       </div>
     </section>
@@ -121,9 +127,9 @@
         </div>
 
         <ul class="ut-rules">
-          <li>* 方向鍵 / WASD / 左下搖桿移動，或直接點擊元素卡收集</li>
-          <li>* 拼出任意 >= 2 個元素的英文單字，按 SUBMIT 驗證</li>
-          <li>* 每關 3 次機會，成功過關即可領取小獎品或繼續挑戰！</li>
+          <li>* 方向鍵 / WASD / 左下搖桿移動，碰到元素按 Z（或點 Z 鈕）撿起</li>
+          <li>* 元素會跳進上方拼字欄，拼出 >= 2 個元素的英文單字後按 SUBMIT</li>
+          <li>* X 鍵撤銷上一個元素，每關 3 次機會，過關即可領獎或續戰！</li>
         </ul>
 
         <button id="btn-start" class="ut-btn ut-btn-gold">
